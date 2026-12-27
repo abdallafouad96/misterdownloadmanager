@@ -1,0 +1,55 @@
+name: My Windows Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Zero pre-allocation change
+        shell: python
+        run: |
+          import re
+          def edit(path, pattern, repl):
+              text = open(path, encoding="utf-8").read()
+              text, n = re.subn(pattern, repl, text, count=1, flags=re.S)
+              if n != 1:
+                  raise SystemExit(f"Could not apply the change to {path}")
+              open(path, "w", encoding="utf-8", newline="\n").write(text)
+
+          edit("crates/engine/src/disk.rs",
+               r"let needed = size\.saturating_add\(MARGIN\)\.saturating_add\(owed\);.*?(?=Ok\(\(\)\))",
+               "let _ = owed;\n    ")
+          edit("crates/app/src/dialogs.rs",
+               r"(fn wont_fit\(size: u64, free: u64\) -> bool \{\s*)needed_space\(size\) > free",
+               r"\1let _ = (size, free);\n    false")
+
+      - name: Toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: NASM
+        uses: ./.github/actions/nasm
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --no-progress -y
+          }
+
+      - name: Build installer
+        shell: pwsh
+        run: ./tools/installer/build.ps1 -Arch x64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mdm-setup
+          path: target/dist/*-setup.exe
+          if-no-files-found: error
